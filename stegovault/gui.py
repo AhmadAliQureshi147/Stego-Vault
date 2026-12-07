@@ -172,6 +172,7 @@ class StegoVaultApp(ctk.CTk):
         self.mode_switch = ctk.CTkSegmentedButton(
             card, values=["Hide", "Reveal"], height=36,
             font=ctk.CTkFont(family="Segoe UI", size=13, weight="bold"),
+            fg_color=PANEL, background_corner_colors=(PANEL, PANEL, PANEL, PANEL),
             selected_color=ACCENT, selected_hover_color="#2cb890",
             unselected_color=CARD, unselected_hover_color=LINE,
             text_color=TEXT, command=self._on_mode,
@@ -221,28 +222,34 @@ class StegoVaultApp(ctk.CTk):
             font=ctk.CTkFont(family="Segoe UI", size=13, weight="bold"),
         )
         self.format_label.grid(row=6, column=0, sticky="ew", padx=18)
-        self.format_switch = ctk.CTkSegmentedButton(
-            card, values=["PNG", "WEBP", "JPG"], height=34,
-            font=ctk.CTkFont(family="Segoe UI", size=13, weight="bold"),
-            selected_color="#245046", selected_hover_color="#2d6558",
-            unselected_color=CARD, unselected_hover_color=LINE, text_color=TEXT,
-            command=self._on_format,
-        )
-        self.format_switch.grid(row=7, column=0, sticky="ew", padx=18, pady=(6, 4))
-        self.format_switch.set("PNG")
+        self.format_row = ctk.CTkFrame(card, fg_color=CARD, corner_radius=10)
+        self.format_row.grid(row=7, column=0, sticky="ew", padx=18, pady=(6, 4))
+        self.format_row.grid_columnconfigure((0, 1, 2), weight=1)
+        self.format_value = "PNG"
+        self.format_buttons = {}
+        for column, name in enumerate(("PNG", "WEBP", "JPG")):
+            button = ctk.CTkButton(
+                self.format_row, text=name, height=34, corner_radius=8,
+                fg_color=CARD, hover_color=LINE, text_color=TEXT,
+                font=ctk.CTkFont(family="Segoe UI", size=13, weight="bold"),
+                command=lambda chosen=name: self._set_format(chosen),
+            )
+            button.grid(row=0, column=column, sticky="ew", padx=3, pady=3)
+            self.format_buttons[name] = button
         self.jpg_note = ctk.CTkLabel(
             card, text="JPG squeezes the picture and wipes the hidden bits. Reveal will fail.",
             text_color=WARN, anchor="w", font=ctk.CTkFont(family="Segoe UI", size=12),
         )
         self.jpg_note.grid(row=8, column=0, sticky="ew", padx=18, pady=(0, 8))
         self.jpg_note.grid_remove()
+        self._set_format("PNG")
 
         self.capacity_label = ctk.CTkLabel(
             card, text="Choose a picture to see how much can be hidden.",
             text_color=MUTED, anchor="w", font=ctk.CTkFont(family="Segoe UI", size=12),
         )
         self.capacity_label.grid(row=9, column=0, sticky="ew", padx=18, pady=(4, 4))
-        self.capacity = ctk.CTkProgressBar(card, height=10, corner_radius=6, progress_color=ACCENT, fg_color=LINE)
+        self.capacity = ctk.CTkProgressBar(card, height=8, corner_radius=3, progress_color=ACCENT, fg_color=LINE)
         self.capacity.grid(row=10, column=0, sticky="ew", padx=18, pady=(0, 14))
         self.capacity.set(0)
 
@@ -301,7 +308,7 @@ class StegoVaultApp(ctk.CTk):
         revealing = value == "Reveal"
         if revealing:
             self.format_label.grid_remove()
-            self.format_switch.grid_remove()
+            self.format_row.grid_remove()
             self.jpg_note.grid_remove()
             self.capacity_label.grid_remove()
             self.capacity.grid_remove()
@@ -309,13 +316,22 @@ class StegoVaultApp(ctk.CTk):
             self._set_status("Choose the picture that carries the message, then type its password.", PANEL, TEXT)
         else:
             self.format_label.grid()
-            self.format_switch.grid()
+            self.format_row.grid()
             self.capacity_label.grid()
             self.capacity.grid()
-            self._on_format(self.format_switch.get())
+            self._on_format(self.format_value)
             self.action.configure(text="Hide message")
             self._update_capacity()
             self._set_status("Ready. Choose a picture, type a message and a password, then hide it.", PANEL, TEXT)
+
+    def _set_format(self, value: str) -> None:
+        self.format_value = value
+        for name, button in self.format_buttons.items():
+            if name == value:
+                button.configure(fg_color="#245046", hover_color="#2d6558")
+            else:
+                button.configure(fg_color=CARD, hover_color=LINE)
+        self._on_format(value)
 
     def _on_format(self, value: str) -> None:
         if value == "JPG":
@@ -398,9 +414,13 @@ class StegoVaultApp(ctk.CTk):
             )
         else:
             self.capacity.configure(progress_color=ACCENT)
-            percent = 0 if available == 0 else round(100 * needed / available, 1)
+            percent = 0 if available == 0 else (100 * needed / available)
+            if needed > 0 and percent < 0.1:
+                percent_text = f"{percent:.2f}"
+            else:
+                percent_text = f"{percent:.1f}"
             self.capacity_label.configure(
-                text=f"{needed:,} of {available:,} bits  ·  {percent}% of the picture",
+                text=f"{needed:,} of {available:,} bits  ·  {percent_text}% of the picture",
                 text_color=MUTED,
             )
 
@@ -424,7 +444,7 @@ class StegoVaultApp(ctk.CTk):
         if message == "":
             self._set_status("A message is required.", DANGER_DIM, DANGER)
             return
-        image_format = self.format_switch.get().lower()
+        image_format = self.format_value.lower()
         if image_format == "jpg":
             keep_png = messagebox.askyesno(
                 "JPG will not keep the message",
@@ -432,8 +452,7 @@ class StegoVaultApp(ctk.CTk):
             )
             if keep_png:
                 image_format = "png"
-                self.format_switch.set("PNG")
-                self._on_format("PNG")
+                self._set_format("PNG")
         suffix = {"png": ".png", "webp": ".webp", "jpg": ".jpg"}[image_format]
         suggested = self.cover_path.with_name(f"{self.cover_path.stem}-stegovault{suffix}")
         selected = filedialog.asksaveasfilename(
