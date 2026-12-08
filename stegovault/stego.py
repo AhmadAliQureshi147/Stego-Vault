@@ -9,6 +9,7 @@ One bit is written into red, then green, then blue.
 
 from __future__ import annotations
 
+import numpy as np
 from PIL import Image
 
 from stegovault.errors import HideError, RevealError
@@ -80,12 +81,11 @@ def read_bytes(rgb: Image.Image, count: int, bit_offset: int = 0) -> bytes:
 
 
 def max_channel_change(before: Image.Image, after: Image.Image) -> int:
-    largest = 0
-    for left, right in zip(before.tobytes(), after.tobytes()):
-        largest = max(largest, abs(left - right))
-        if largest > 1:
-            return largest
-    return largest
+    left = np.asarray(before)
+    right = np.asarray(after)
+    if left.shape != right.shape or left.size == 0:
+        return 255
+    return int(np.max(np.abs(left.astype(np.int16) - right.astype(np.int16))))
 
 
 def _bits(payload: bytes) -> list[int]:

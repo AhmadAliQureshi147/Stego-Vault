@@ -45,7 +45,7 @@ def main(argv: list[str] | None = None) -> int:
                 f"Largest colour change: {report.max_channel_change}."
             )
             if report.lossy:
-                print("JPG compression removes the hidden bits. Reveal on this file is expected to fail.")
+                print("Saved as JPG. Reveal still works if this file is saved again.")
             return 0
         message = reveal(args.image, args.password)
         print(message)

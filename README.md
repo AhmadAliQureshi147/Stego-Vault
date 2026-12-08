@@ -2,7 +2,7 @@
 
 StegoVault is a desktop program that protects one short private message. It encrypts the message with a password, then hides the encrypted bytes in a picture. The picture still looks like the original. The password is not stored in the file. Only the same password can read the message back.
 
-PNG and WEBP keep the hidden bits. JPG compression removes them, so Reveal on a JPG file fails.
+PNG and WEBP keep the hidden bits in the colour values. JPG keeps them in a pattern that survives JPEG compression, so Reveal works even if that JPG is saved again.
 
 ## How the program is split
 
@@ -31,6 +31,9 @@ flowchart LR
 | `stegovault/engine.py` | Opens the picture, checks the size, saves a new file, and never changes the original. |
 | `stegovault/crypto.py` | Turns the password into a key, encrypts the message, and decrypts it again. |
 | `stegovault/stego.py` | Hides those encrypted bytes in the last bit of red, green, and blue, and reads them back. |
+| `stegovault/jpegstego.py` | For a JPG, hides those bytes in a block pattern that still reads back after another JPEG save. |
+| `stegovault/logo-mark.png` | The icon, and the mark in the window header. |
+| `run.sh` | Linux launcher. It creates `.venv`, installs the requirements, and starts the program. |
 
 ## Hide
 
@@ -51,7 +54,7 @@ flowchart TD
 Encryption happens in memory when Hide is pressed. The steps in `crypto.py` are:
 
 1. A new 16-byte salt and a new 12-byte nonce are chosen. They are not secret. They are stored in the package so Reveal can use the same values.
-2. PBKDF2-HMAC-SHA256 turns the password and the salt into a 256-bit key. It runs 600,000 times so guessing passwords is slow.
+2. PBKDF2-HMAC-SHA256 turns the password and the salt into a 256-bit key. It runs 600,000 times so guessing passwords is slow. That stretch is the pause in the window. AES itself is immediate. The round count stays at 600,000.
 3. AES-256-GCM encrypts the message with that key and produces a 16-byte authentication tag.
 4. The header is sealed together with the message. The header is the marker `STGV`, the version, the salt, the nonce, and the length.
 
@@ -98,8 +101,9 @@ Hide stops, and writes nothing, when:
 - the new file name is the same as the original
 - the picture is too small for the message
 - the format is not PNG, WEBP, or JPG
+- the destination folder cannot be written
 
-The capacity bar in the window uses the same size check. It turns red when the message needs more bits than the picture has. The bits available are width × height × 3.
+The capacity bar in the window uses the same size check. It turns red when the message needs more bits than the picture has. For PNG and WEBP the bits available are width × height × 3. For JPG the room is smaller, because each bit is written several times so a later save can still be read. While Hide or Reveal is working, that bar moves. It is not a percentage of the encryption.
 
 ## Checks when the message is read back
 
@@ -110,17 +114,21 @@ Reveal accepts the message only when all of these are true:
 - the password produces the key that matches the tag
 - the header and the ciphertext are still the bytes Hide wrote
 
-Any other result is a failure. A normal PNG or lossless WEBP save still passes, because those saves keep the pixels. JPG, resize, and a flipped hidden bit fail.
+Any other result is a failure. A normal PNG or lossless WEBP save still passes, because those saves keep the pixels. A JPG saved by this program also passes, including when that JPG is saved again. Resizing, or flipping a hidden bit in a PNG, fails.
 
 ## Picture formats
 
 | Format | Result |
 | --- | --- |
-| PNG | Pixels stay. Reveal returns the message. |
-| WEBP | Saved without loss. Reveal returns the message. |
-| JPG | Compression removes the hidden bits. Reveal fails. |
+| PNG | Pixels stay. Reveal returns the message. A transparent PNG keeps its alpha channel. |
+| WEBP | Saved without loss. Reveal returns the message. A transparent picture is laid on white first, because a lossless WEBP save would otherwise change the colours. |
+| JPG | The block pattern keeps the hidden bits. Reveal returns the message, including after the JPG is saved again. A transparent picture is laid on white first. |
 
-The window asks before a JPG save, because that file cannot be revealed later.
+## Window
+
+The logo is the application icon and the picture shown before a file is chosen.
+
+**Hide message** keeps that label while the work runs. **Stop**, beside it, cancels the run. Closing the window stops it as well. A result that finishes after Stop is thrown away, and a new picture written for that run is deleted. Save the new picture in a folder you can write, such as your home folder.
 
 ## Run the program
 
@@ -131,13 +139,26 @@ py -m pip install -r requirements.txt
 py -m stegovault
 ```
 
-On this PC you can also double-click `run.bat`, or the StegoVault shortcut on the desktop.
+On Windows you can also double-click `run.bat`.
+
+On Linux, from this folder:
+
+```bash
+./run.sh
+```
+
+`run.sh` looks for Python 3.11 or later, creates `.venv` when it is missing, installs the requirements, and opens the window. Pass the same hide and reveal arguments after `./run.sh` to use the command line. `.venv` is not part of the repository.
 
 The command line uses the same two actions:
 
 ```bat
 py -m stegovault hide --cover samples\harbour-photo.jpg --output hidden.png --message "The tutorial is moved to Friday." --password "BlueHarbour-Test-2026" --format png
 py -m stegovault reveal --image hidden.png --password "BlueHarbour-Test-2026"
+```
+
+```bash
+./run.sh hide --cover samples/harbour-photo.jpg --output hidden.png --message "The tutorial is moved to Friday." --password "BlueHarbour-Test-2026" --format png
+./run.sh reveal --image hidden.png --password "BlueHarbour-Test-2026"
 ```
 
 `--format` may be `png`, `webp`, or `jpg`.
@@ -160,7 +181,7 @@ A case passes only when what happens matches the expected result.
 | T4 | Reveal with the right password. | The exact sentence is shown. |
 | T5 | Reveal a second time with the right password. | The same sentence is shown again. |
 | T6 | Flip the last bit of the top-left red value, then Reveal with the right password. | No message. The program reports failure. |
-| T7 | Save the protected picture as JPG at quality 90, save that back to PNG, then Reveal. | No message. The program reports failure. |
+| T7 | Re-save the protected PNG as JPG, save that back to PNG, then Reveal. | No message. The program reports failure. The colour bits in a PNG do not survive JPEG. A JPG made by Hide does. |
 | T8 | Resize the protected picture, then Reveal. | No message. The program reports failure. |
 | T9 | Save the protected PNG again without changing the pixels, then Reveal with the right password. | The exact sentence is shown. |
 | T10 | Compare each colour of the protected picture with the original. | No colour differs by more than 1. |
@@ -178,7 +199,7 @@ py -m unittest discover -s tests -v
 
 `tests/test_crypto.py` checks the cipher with no picture: the key size, a matching password, a wrong password, a flipped ciphertext bit, a changed header, and a cut-short package.
 
-`tests/test_stegovault.py` checks T1 to T13, plus a WEBP save that still reveals the message and a JPG save that does not.
+`tests/test_stegovault.py` checks T1 to T13, plus a WEBP save and a JPG save that still reveal the message after another save.
 
 ## What the file does not show
 

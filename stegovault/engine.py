@@ -12,8 +12,9 @@ from pathlib import Path
 
 from PIL import Image
 
-from stegovault.crypto import FAILURE_MESSAGE, HEADER_LEN, TAG_LEN, open_package, seal
+from stegovault.crypto import FAILURE_MESSAGE, HEADER_LEN, MAGIC, TAG_LEN, open_package, seal
 from stegovault.errors import HideError, RevealError
+from stegovault.jpegstego import embed_jpeg, is_jpeg, jpeg_capacity_bits, read_jpeg_payload
 from stegovault.stego import capacity_bits, embed, max_channel_change, read_bytes, split_alpha
 
 # Re-exported so the window and the tests can import them from one place.
@@ -26,6 +27,7 @@ __all__ = [
     "RevealError",
     "capacity_bits",
     "hide",
+    "jpeg_capacity_bits",
     "make_sample_picture",
     "max_channel_change",
     "reveal",
@@ -69,7 +71,11 @@ def hide(cover_path: str | Path, output_path: str | Path, message: str, password
         raise HideError("Choose a new file name. The original picture is left unchanged.")
 
     rgb, alpha = _open_rgb(cover)
-    bits_available = capacity_bits(*rgb.size)
+    lossy = image_format in LOSSY_FORMATS
+    if lossy:
+        bits_available = jpeg_capacity_bits(*rgb.size)
+    else:
+        bits_available = capacity_bits(*rgb.size)
     needed_bytes = HEADER_LEN + len(message.encode("utf-8")) + TAG_LEN
     if needed_bytes * 8 > bits_available:
         raise HideError(
@@ -77,17 +83,27 @@ def hide(cover_path: str | Path, output_path: str | Path, message: str, password
         )
 
     payload = seal(message, password)
-    before = rgb.copy()
-    embed(rgb, payload)
     output.parent.mkdir(parents=True, exist_ok=True)
-    _save_image(rgb, alpha, output, image_format)
+    if alpha is not None and image_format != "png":
+        # WEBP rewrites colours when a file has transparency, and JPG has no
+        # transparency. Lay the picture on white first, then hide in those colours.
+        rgb = _flatten_on_white(rgb, alpha)
+        alpha = None
+    if lossy:
+        # Pixel bits would be wiped by JPEG compression. Hide in the coefficients instead.
+        change = embed_jpeg(rgb, payload, output)
+    else:
+        before = rgb.copy()
+        embed(rgb, payload)
+        _save_image(rgb, alpha, output, image_format)
+        change = max_channel_change(before, rgb)
     return HideReport(
         output_path=output,
         bits_used=len(payload) * 8,
         bits_available=bits_available,
         image_format=image_format,
-        lossy=image_format in LOSSY_FORMATS,
-        max_channel_change=max_channel_change(before, rgb),
+        lossy=lossy,
+        max_channel_change=change,
         width=rgb.width,
         height=rgb.height,
     )
@@ -99,8 +115,17 @@ def reveal(image_path: str | Path, password: str) -> str:
     path = Path(image_path)
     if not path.is_file():
         raise HideError("Choose a picture first.")
+    if is_jpeg(path):
+        return open_package(read_jpeg_payload(path), password)
     rgb, _alpha = _open_rgb(path)
-    header = read_bytes(rgb, HEADER_LEN)
+    try:
+        header = read_bytes(rgb, HEADER_LEN)
+    except RevealError:
+        return open_package(read_jpeg_payload(path), password)
+    # A JPG that another program saved as PNG no longer has the colour bits.
+    # The block pattern is still there, so read that instead.
+    if header[:4] != MAGIC:
+        return open_package(read_jpeg_payload(path), password)
     length = int.from_bytes(header[33:37], "big")
     rest = read_bytes(rgb, length + TAG_LEN, HEADER_LEN * 8)
     return open_package(header + rest, password)
@@ -123,6 +148,12 @@ def make_sample_picture(path: str | Path, width: int = 960, height: int = 640) -
     return destination
 
 
+def _flatten_on_white(rgb: Image.Image, alpha: Image.Image) -> Image.Image:
+    flat = Image.new("RGB", rgb.size, (255, 255, 255))
+    flat.paste(rgb, mask=alpha)
+    return flat
+
+
 def _open_rgb(path: Path) -> tuple[Image.Image, Image.Image | None]:
     try:
         with Image.open(path) as source:
@@ -138,20 +169,22 @@ def _save_image(image: Image.Image, alpha: Image.Image | None, output: Path, ima
     pillow_format = FORMATS[image_format]
     temporary = output.with_suffix(output.suffix + ".writing")
     try:
-        if pillow_format == "JPEG":
-            image.convert("RGB").save(temporary, format="JPEG", quality=95, subsampling=0)
-        elif alpha is not None:
+        if alpha is not None:
             red, green, blue = image.split()
             merged = Image.merge("RGBA", (red, green, blue, alpha))
             if pillow_format == "WEBP":
-                merged.save(temporary, format="WEBP", lossless=True)
+                merged.save(temporary, format="WEBP", lossless=True, method=0)
             else:
-                merged.save(temporary, format="PNG")
+                merged.save(temporary, format="PNG", compress_level=1)
         elif pillow_format == "WEBP":
-            image.save(temporary, format="WEBP", lossless=True)
+            image.save(temporary, format="WEBP", lossless=True, method=0)
         else:
-            image.save(temporary, format="PNG")
+            image.save(temporary, format="PNG", compress_level=1)
         os.replace(temporary, output)
+    except PermissionError as exc:
+        raise HideError(
+            "That folder cannot be written. Save the picture inside your home folder."
+        ) from exc
     finally:
         if temporary.exists():
             temporary.unlink()

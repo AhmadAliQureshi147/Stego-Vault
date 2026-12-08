@@ -135,17 +135,67 @@ class StegoVaultTests(unittest.TestCase):
         self.assertEqual(hashlib.sha256(self.cover.read_bytes()).hexdigest(), self.cover_hash)
         self.assertTrue(self.stego.is_file())
 
+    def test_transparent_png_saved_as_webp_reveals(self):
+        cover = self.root / "clear.png"
+        output = self.root / "clear.webp"
+        image = Image.new("RGBA", (320, 240), (0, 0, 0, 0))
+        pixels = image.load()
+        for y in range(240):
+            for x in range(320):
+                pixels[x, y] = ((x * 3) % 256, (y * 5) % 256, 180, 255 if (x + y) % 5 else 0)
+        image.save(cover, format="PNG")
+        hide(cover, output, MESSAGE, PASSWORD, "webp")
+        self.assertEqual(reveal(output, PASSWORD), MESSAGE)
+
     def test_webp_round_trip_keeps_the_message(self):
         output = self.root / "hidden.webp"
         hide(self.cover, output, MESSAGE, PASSWORD, "webp")
         self.assertEqual(reveal(output, PASSWORD), MESSAGE)
 
-    def test_jpg_output_cannot_be_revealed(self):
+    def test_jpg_output_can_be_revealed(self):
         output = self.root / "hidden.jpg"
         report = hide(self.cover, output, MESSAGE, PASSWORD, "jpg")
         self.assertTrue(report.lossy)
-        with self.assertRaises(RevealError):
-            reveal(output, PASSWORD)
+        self.assertNotIn(MESSAGE.encode("utf-8"), output.read_bytes())
+        self.assertEqual(reveal(output, PASSWORD), MESSAGE)
+        with self.assertRaises(RevealError) as caught:
+            reveal(output, WRONG_PASSWORD)
+        self.assertEqual(str(caught.exception), FAILURE_MESSAGE)
+        with Image.open(output) as image:
+            rgb = image.convert("RGB")
+            saves = {
+                "recompressed.jpg": {"format": "JPEG", "quality": 90},
+                "web.jpg": {"format": "JPEG", "quality": 75, "subsampling": 2},
+                "harsh.jpg": {"format": "JPEG", "quality": 20, "subsampling": 2},
+                "progressive.jpg": {"format": "JPEG", "quality": 80, "subsampling": 2, "progressive": True},
+            }
+            for name, options in saves.items():
+                path = self.root / name
+                rgb.save(path, **options)
+                self.assertEqual(reveal(path, PASSWORD), MESSAGE)
+            as_png = self.root / "jpg-as-png.png"
+            rgb.save(as_png, format="PNG")
+        self.assertEqual(reveal(as_png, PASSWORD), MESSAGE)
+
+    def test_jpeg_odd_size_round_trip(self):
+        from stegovault.jpegstego import embed_jpeg, read_jpeg_payload
+
+        cover = self.root / "odd.png"
+        output = self.root / "odd.jpg"
+        make_sample_picture(cover, 330, 250)
+        payload = bytes(range(64))
+        with Image.open(cover) as image:
+            embed_jpeg(image.convert("RGB"), payload, output)
+        self.assertEqual(read_jpeg_payload(output), payload)
+        with Image.open(output) as image:
+            again = self.root / "odd-again.jpg"
+            image.convert("RGB").save(again, format="JPEG", quality=40, subsampling=2)
+        self.assertEqual(read_jpeg_payload(again), payload)
+
+    def test_jpeg_extension_can_be_revealed(self):
+        output = self.root / "hidden.jpeg"
+        hide(self.cover, output, MESSAGE, PASSWORD, "jpeg")
+        self.assertEqual(reveal(output, PASSWORD), MESSAGE)
 
 
 if __name__ == "__main__":
