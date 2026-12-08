@@ -56,7 +56,7 @@ _prepare_widget_fonts()
 
 import customtkinter as ctk
 from customtkinter.windows.widgets.core_rendering.draw_engine import DrawEngine
-from PIL import Image
+from PIL import Image, ImageDraw
 
 if DrawEngine.preferred_drawing_method == "circle_shapes":
     DrawEngine.preferred_drawing_method = "polygon_shapes"
@@ -328,8 +328,9 @@ class StegoVaultApp(ctk.CTk):
         self._set_format("PNG")
 
         self.capacity_label = ctk.CTkLabel(
-            card, text="Choose a picture to see how much can be hidden.",
-            text_color=MUTED, anchor="w", font=ctk.CTkFont(family=FONT, size=12),
+            card, text="Choose a picture to see how much the message needs.",
+            text_color=MUTED, anchor="w", justify="left", wraplength=460,
+            font=ctk.CTkFont(family=FONT, size=12),
         )
         self.capacity_label.grid(row=9, column=0, sticky="ew", padx=18, pady=(4, 4))
         self.capacity = ctk.CTkProgressBar(card, height=8, corner_radius=3, progress_color=ACCENT, fg_color=LINE)
@@ -491,34 +492,45 @@ class StegoVaultApp(ctk.CTk):
     def _update_capacity(self) -> None:
         if self.mode != "Hide":
             return
+        self.capacity.stop()
+        self.capacity._mode = "determinate"
+        self.capacity._indeterminate_value = 0
         if self.cover_image is None:
             self.capacity.set(0)
             self.capacity.configure(progress_color=ACCENT)
-            self.capacity_label.configure(text="Choose a picture to see how much can be hidden.", text_color=MUTED)
+            self.capacity_label.configure(text="Choose a picture to see how much the message needs.", text_color=MUTED)
             return
         if self.format_value == "JPG":
             available = jpeg_capacity_bits(self.cover_image.width, self.cover_image.height)
         else:
             available = capacity_bits(self.cover_image.width, self.cover_image.height)
-        message = self.message.get("1.0", "end-1c")
+        message = self.message.get("1.0", "end-1c").strip()
+        if message == "":
+            self.capacity.set(0)
+            self.capacity.configure(progress_color=ACCENT)
+            self.capacity_label.configure(
+                text=f"Nothing is read from the picture. The box is empty. This picture can hold {available:,} bits.",
+                text_color=MUTED,
+            )
+            return
         needed = (HEADER_LEN + len(message.encode("utf-8")) + TAG_LEN) * 8
         fraction = 0 if available == 0 else min(1, needed / available)
         self.capacity.set(fraction)
         if needed > available:
             self.capacity.configure(progress_color=DANGER)
             self.capacity_label.configure(
-                text=f"Too small. This message needs {needed:,} bits and the picture holds {available:,}.",
+                text=f"The message in the box needs {needed:,} bits. This picture holds {available:,}.",
                 text_color=DANGER,
             )
         else:
             self.capacity.configure(progress_color=ACCENT)
             percent = 0 if available == 0 else (100 * needed / available)
-            if needed > 0 and percent < 0.1:
+            if percent < 0.1:
                 percent_text = f"{percent:.2f}"
             else:
                 percent_text = f"{percent:.1f}"
             self.capacity_label.configure(
-                text=f"{needed:,} of {available:,} bits  ·  {percent_text}% of the picture",
+                text=f"Message in the box: {needed:,} bits, {percent_text}% of this picture. Old pixels are not counted.",
                 text_color=MUTED,
             )
 
@@ -676,14 +688,8 @@ class StegoVaultApp(ctk.CTk):
         self.mode_switch.configure(state=state)
         self.action.configure(state=state)
         self.stop_button.configure(state="normal" if busy else "disabled")
-        if busy:
-            self.capacity._mode = "indeterminate"
-            self.capacity.start()
-        else:
-            self.capacity.stop()
-            self.capacity._mode = "determinate"
-            if self.mode == "Hide":
-                self._update_capacity()
+        if self.mode == "Hide":
+            self._update_capacity()
         if text:
             self._set_status(text, "#14283a", "#8ec8ff")
 
