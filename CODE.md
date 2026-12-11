@@ -36,7 +36,7 @@ Why the same sentence for a wrong password and a changed picture? If the program
 
 ## crypto.py
 
-This file only locks and unlocks. It never opens a picture. That split is deliberate: the tests can check the lock with no picture at all.
+This file only locks and unlocks. It never opens a picture. That split is deliberate: the lock can be understood on its own, before any picture is involved.
 
 ### Why these values, and not something simpler
 
@@ -46,7 +46,7 @@ This file only locks and unlocks. It never opens a picture. That split is delibe
 
 **Why a nonce, and why 12 bytes?** AES-GCM may use a key with a given ticket only once. The nonce is that ticket, 12 bytes, which is the size AES-GCM expects. A new nonce every Hide means the same sentence does not come out as the same bytes. Why not skip it? Reusing a ticket with the same key breaks this kind of lock.
 
-**Why 600,000 rounds, and not 1?** One stir of `cat` is instant, so a program could try millions of passwords. Six hundred thousand stirs make each guess slow. That pause in the window is this stirring, not the picture being drawn. Why not 10? Still too fast. Why not many millions? The window would sit there much longer. 600,000 is the number this project commits to, and the tests check that it stays 600,000.
+**Why 600,000 rounds, and not 1?** One stir of `cat` is instant, so a program could try millions of passwords. Six hundred thousand stirs make each guess slow. That pause in the window is this stirring, not the picture being drawn. Why not 10? Still too fast. Why not many millions? The window would sit there much longer. 600,000 is the number this project commits to.
 
 **Why AES-256, and not a homemade scramble?** A homemade scramble, such as shifting every letter by one, is undone in an afternoon. AES is a standard lock. 256 is the key length: 32 bytes. A bike lock with 1 dial has 10 choices. Two dials have 100. This key is in a much larger league. Why not AES-128? 128 is also a real AES size. This project uses the longer key.
 
@@ -78,7 +78,7 @@ FAILURE_MESSAGE = (
 - `KEY_LEN = 32` — 256 bits.
 - `LENGTH_LEN = 4` — room to say how long the message is, up to the maximum below.
 - `HEADER_LEN` — 4 + 1 + 16 + 12 + 4 = 37. The first 37 bytes are the header.
-- `PBKDF2_ITERATIONS = 600_000` — the slow stir. The tests require this exact number.
+- `PBKDF2_ITERATIONS = 600_000` — the slow stir. This project keeps this exact number.
 - `MAX_MESSAGE_BYTES = 5_000_000` — a guard so a broken length cannot ask the program to build a huge message.
 - `FAILURE_MESSAGE` — one sentence for every failed open.
 
@@ -176,7 +176,7 @@ def open_package(payload: bytes, password: str) -> str:
 
 PNG and WEBP. Why not hide the readable sentence? Searching the file for `hi` would find it. Why not hide the password? Same reason. This file hides the locked package from `seal`, and it changes the picture so little that it still looks like the original.
 
-Why the last colour mark, and not a bright dot in the corner? A bright dot is obvious. The last mark is the difference between colour 100 and colour 101. The eye does not see a change of 1. Why not change a bigger mark? The picture would start to look speckled, and the tests require that no colour changes by more than 1.
+Why the last colour mark, and not a bright dot in the corner? A bright dot is obvious. The last mark is the difference between colour 100 and colour 101. The eye does not see a change of 1. Why not change a bigger mark? The picture would start to look speckled. This project keeps every colour change to at most 1.
 
 ### capacity_bits
 
@@ -340,7 +340,7 @@ def embed_jpeg(rgb, payload, output) -> int:
 
 - `len(payload) > 65535` — the JPG header stores the length in two bytes. A longer package cannot be described. Why not four bytes, like PNG? The JPG header is kept short so it can be repeated many times.
 - `_apply` — write the pattern.
-- `quality=95` and `subsampling=0` — save gently, and do not shrink the colour detail. Why not quality 5? A harsh save can still knock the pattern over. The tests show a later save down to a fairly low quality still works. A brutal one does not.
+- `quality=95` and `subsampling=0` — save gently, and do not shrink the colour detail. Why not quality 5? A harsh save can still knock the pattern over. A later save down to a fairly low quality still works. A brutal one does not.
 - `.writing` then `os.replace` — same idea as PNG: do not leave a half-written file with the final name.
 - `max_channel_change` — JPG may move colours by more than 1. That is expected. The faint-mark rule of "at most 1" is only for PNG.
 
@@ -395,7 +395,7 @@ def _apply(rgb, payload):
 
 ## engine.py
 
-Why a middle file, and not call `seal` from the window? The window, the command line, and the tests must do the same Hide. One function means one set of rules: do not touch the original, refuse an empty password, measure the picture before writing.
+Why a middle file, and not call `seal` from the window? The window and the command line must do the same Hide. One function means one set of rules: do not touch the original, refuse an empty password, measure the picture before writing.
 
 ### hide
 
@@ -466,7 +466,7 @@ def reveal(image_path, password):
 ```
 
 - A file that starts with JPEG bytes uses the block reader. Why look at the bytes? The name might be wrong.
-- Faint marks that start with `STGV` stay on the PNG path, even if one later mark is flipped. Why not fall through to the JPG reader? That would hide tampering. The seal must fail instead. That is test T6.
+- Faint marks that start with `STGV` stay on the PNG path, even if one later mark is flipped. Why not fall through to the JPG reader? That would hide tampering. The seal must fail instead.
 - Marks that do not start with `STGV` try the JPG pattern. Why? A StegoVault JPG that another program saved as PNG no longer has the faint marks, but the block pattern can still be there.
 - `open_package` is the only unlock. Why not a second decrypt here? Two unlocks would drift apart.
 
@@ -611,23 +611,6 @@ def main(argv=None) -> int:
 - `__main__.py` only calls this `main`. That is why `python -m stegovault` works. Why a tiny file? Python looks for `__main__.py` when you run a folder as a module.
 
 `build_parser` defines the words `--cover`, `--output`, `--message`, `--password`, `--format`, and `--image`. `--format` defaults to `png`.
-
-## tests/test_crypto.py
-
-No picture. It locks and unlocks in memory.
-
-Why these tests exist: a later edit must not quietly drop the 600,000 stirs, or start returning `hi` when the password is wrong.
-
-- The iteration count must equal `600_000`. Why lock the number in a test? So a "make it faster" change cannot slip through unnoticed.
-- `open_package(seal(message, password), password)` must return the same sentence. Accented text such as `Café` is included, because UTF-8 was a choice in `seal`.
-- Sealing twice must not produce the same bytes. Why? That proves the salt and nonce are fresh.
-- A wrong password, one flipped locked byte, a changed header, and a package missing its last byte must all raise `RevealError` and must not include the sentence in the error.
-
-## tests/test_stegovault.py
-
-Pictures. These are T1–T13 in `README.md`.
-
-Why test the picture separately from the lock? A correct lock can still be hidden in a way that shows the sentence, or that a JPG save destroys. T2 checks the sentence is not readable in the file. T6 flips one faint mark and expects failure. T7 saves a protected PNG as JPG and expects failure, while a JPG made by Hide must still open. T10 expects no colour to move by more than 1 on a PNG. T13 expects the original file to be unchanged. Those are the reasons the code is shaped the way it is.
 
 ## run.bat and run.sh
 

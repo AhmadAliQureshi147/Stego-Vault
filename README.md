@@ -54,15 +54,14 @@ The thin bar under the message only answers “how much of this poster will the 
 
 Unzip the folder. Do not start it from inside the zip window. The first run needs the internet.
 
-- **Windows:** double-click `run.bat`. If Python 3.11 or newer is missing, the file installs Python 3.12, then the libraries, then opens the window.
-- **Linux:** `chmod +x run.sh` and `./run.sh`. Python 3.11 or newer must already be installed. The script creates `.venv` and installs the libraries. If Tk is missing, it prints the install command.
+Double-click `run.bat`. If Python 3.11 or newer is missing, the file installs Python 3.12, then the libraries, then opens the window.
 
-```bash
-./run.sh hide --cover cover.png --output hidden.png --message "The tutorial is moved to Friday." --password "BlueHarbour-Test-2026" --format png
-./run.sh reveal --image hidden.png --password "BlueHarbour-Test-2026"
+```bat
+run.bat hide --cover cover.png --output hidden.png --message "The tutorial is moved to Friday." --password "BlueHarbour-Test-2026" --format png
+run.bat reveal --image hidden.png --password "BlueHarbour-Test-2026"
 ```
 
-`--format` may be `png`, `webp`, or `jpg`. On Windows, `run.bat` accepts the same words after the file name.
+`--format` may be `png`, `webp`, or `jpg`.
 
 ## Files
 
@@ -74,40 +73,8 @@ Unzip the folder. Do not start it from inside the zip window. The first run need
 | `stegovault/crypto.py` | Password to key, then AES-256-GCM |
 | `stegovault/stego.py` | Hides the package in the last colour bit |
 | `stegovault/jpegstego.py` | Hides the package in a JPG block pattern |
-| `run.bat`, `run.sh` | First-run setup, then the window |
+| `run.bat` | First-run setup, then the window |
 
 Hide writes nothing if the password or message is empty, the file is not a picture, the new name is the original name, the picture is too small, the format is not PNG, WEBP, or JPG, or the folder cannot be written.
-
-## Checks
-
-Use any picture. The sample button creates `samples/harbour.png` if you need one.
-
-- Message: `The tutorial is moved to Friday.`
-- Right password: `BlueHarbour-Test-2026`
-- Wrong password: `BlueHarbour-Test-2025`
-
-| ID | What to do | Expected result |
-| --- | --- | --- |
-| T1 | Hide, and compare the pictures. | The new one still looks like the original. |
-| T2 | Search the new file for the sentence. | It is not stored as plain text. |
-| T3 | Reveal with the wrong password. | Failure, and no message. |
-| T4 | Reveal with the right password. | The exact sentence. |
-| T5 | Reveal again with the right password. | The same sentence. |
-| T6 | Flip one hidden bit in the PNG, then Reveal. | Failure. |
-| T7 | Save that PNG as JPG, then back to PNG, then Reveal. | Failure. A JPG made by Hide still works. |
-| T8 | Resize the picture, then Reveal. | Failure. |
-| T9 | Save the PNG again without changing pixels, then Reveal. | The exact sentence. |
-| T10 | Compare colours with the original. | No colour changes by more than 1. |
-| T11 | Hide 200,000 characters in an 800×600 picture. | No file is written. |
-| T12 | Hide with an empty password, then an empty message. | Both are refused. |
-| T13 | Compare the original file before and after Hide. | The original is unchanged. |
-
-The viva cases are T3, T4, and T6. Run them all with:
-
-```bash
-python -m unittest discover -s tests -v
-```
-
-`tests/test_crypto.py` checks the lock with no picture. `tests/test_stegovault.py` checks T1–T13, WEBP, and a JPG that still reveals after another save.
 
 Steghide cannot read these files. StegoVault does not use that format. Someone who can read the last colour bits of a PNG can rebuild the locked package. They still cannot read the sentence without the password.
