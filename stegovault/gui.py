@@ -226,6 +226,8 @@ class StegoVaultApp(ctk.CTk):
         self.preview = tk.Label(self.stage, bd=0, highlightthickness=0, bg=CARD, cursor="hand2")
         self.preview.place(relx=0, rely=0, relwidth=1, relheight=1)
         self.preview.bind("<Button-1>", lambda _event: self._browse())
+        self.after(80, self._sync_preview)
+        self.after(400, self._force_preview)
 
         self.meta = ctk.CTkLabel(
             card, text="PNG, WEBP, and JPG can all carry the message.",
@@ -524,11 +526,17 @@ class StegoVaultApp(ctk.CTk):
         size = (event.width, event.height)
         if size[0] < 40 or size[1] < 40:
             return
-        # Ignore a one-pixel twitch. Only a real resize gets a new picture.
-        if self._stage_size != (0, 0):
-            if abs(size[0] - self._stage_size[0]) < 12 and abs(size[1] - self._stage_size[1]) < 12:
+        photo = self._photo
+        photo_size = (photo.width(), photo.height()) if photo is not None else None
+        if size == photo_size:
+            self._stage_size = size
+            return
+        # Ignore a one-pixel twitch. A real resize, or a logo that no longer fits, is redrawn.
+        if self._stage_size != (0, 0) and photo_size is not None:
+            if abs(size[0] - self._stage_size[0]) < 12 and abs(size[1] - self._stage_size[1]) < 12 and photo_size == self._stage_size:
                 return
         self._stage_size = size
+        self._preview_token = None
         self._paint_preview()
 
     def _preview_box(self) -> tuple[int, int] | None:
@@ -537,6 +545,21 @@ class StegoVaultApp(ctk.CTk):
         if width < 40 or height < 40:
             return None
         return max(1, width), max(1, height)
+
+    def _force_preview(self) -> None:
+        if not self.winfo_exists():
+            return
+        self._preview_token = None
+        self._paint_preview()
+
+    def _sync_preview(self, tries: int = 0) -> None:
+        """Draw again until the upload box has settled, so the logo is not cut off."""
+        if not self.winfo_exists():
+            return
+        self._preview_token = None
+        self._paint_preview()
+        if tries < 8:
+            self.after(80, lambda: self._sync_preview(tries + 1))
 
     def _paint_preview(self) -> None:
         box = self._preview_box()
@@ -918,16 +941,20 @@ def _letterbox(image: Image.Image, width: int, height: int) -> Image.Image:
 
 
 def _empty_stage(logo: Image.Image, width: int, height: int) -> Image.Image:
-    canvas = _letterbox(logo, width, max(1, height - 36))
-    plate = Image.new("RGB", (width, height), (26, 39, 64))
-    plate.paste(canvas, (0, 0))
+    """The upload box shows the StegoVault logo until a picture is chosen."""
+    plate = Image.new("RGBA", (width, height), (26, 39, 64, 255))
+    fitted = _fit(logo.convert("RGBA"), min(width - 32, 280), min(max(1, height - 56), 250))
+    x = (width - fitted.width) // 2
+    y = max(12, (height - fitted.height - 32) // 2)
+    plate.paste(fitted, (x, y), fitted)
+    plate = plate.convert("RGB")
     draw = ImageDraw.Draw(plate)
     text = "Drop a picture here, or click to browse"
     try:
         font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 15)
     except OSError:
         font = ImageFont.load_default()
-    draw.text(((width - font.getlength(text)) / 2, height - 28), text, fill=(147, 164, 189), font=font)
+    draw.text(((width - font.getlength(text)) / 2, min(height - 26, y + fitted.height + 8)), text, fill=(147, 164, 189), font=font)
     return plate
 
 
