@@ -33,7 +33,8 @@ flowchart LR
 | `stegovault/stego.py` | Hides those encrypted bytes in the last bit of red, green, and blue, and reads them back. |
 | `stegovault/jpegstego.py` | For a JPG, hides those bytes in a block pattern that still reads back after another JPEG save. |
 | `stegovault/logo-mark.png` | The icon, and the mark in the window header. |
-| `run.sh` | Linux launcher. It creates `.venv`, installs the requirements, and starts the program. |
+| `run.sh` | Linux launcher. The first run creates `.venv`, installs the requirements, and starts the program. |
+| `run.bat` | Windows launcher. Double-click it. The first run installs Python if needed, then the libraries, and starts the program. |
 
 ## Hide
 
@@ -132,22 +133,18 @@ The logo is the application icon and the picture shown before a file is chosen.
 
 ## Run the program
 
-Python 3.11 or later is required.
+Unzip the folder. Do not run the files from inside the zip window.
 
-```bat
-py -m pip install -r requirements.txt
-py -m stegovault
-```
-
-On Windows you can also double-click `run.bat`.
+On Windows, open the folder and double-click `run.bat`. The first run looks for Python 3.11 or later. If Python is missing, it installs Python 3.12 with winget. It then creates `.venv`, installs the libraries, and opens the window. The first run needs an internet connection. Later runs open the window directly.
 
 On Linux, from this folder:
 
 ```bash
+chmod +x run.sh
 ./run.sh
 ```
 
-`run.sh` looks for Python 3.11 or later, creates `.venv` when it is missing, installs the requirements, and opens the window. Pass the same hide and reveal arguments after `./run.sh` to use the command line. `.venv` is not part of the repository.
+`./run.sh` does the same setup: it finds Python 3.11 or later, creates `.venv`, installs the libraries, and opens the window. Python itself must already be installed. If Tk or the environment tools are missing, the script prints the install command. `.venv` is not part of the project folder you hand to someone else.
 
 The command line uses the same two actions:
 
