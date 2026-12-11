@@ -149,12 +149,12 @@ chmod +x run.sh
 The command line uses the same two actions:
 
 ```bat
-py -m stegovault hide --cover samples\harbour-photo.jpg --output hidden.png --message "The tutorial is moved to Friday." --password "BlueHarbour-Test-2026" --format png
+py -m stegovault hide --cover cover.png --output hidden.png --message "The tutorial is moved to Friday." --password "BlueHarbour-Test-2026" --format png
 py -m stegovault reveal --image hidden.png --password "BlueHarbour-Test-2026"
 ```
 
 ```bash
-./run.sh hide --cover samples/harbour-photo.jpg --output hidden.png --message "The tutorial is moved to Friday." --password "BlueHarbour-Test-2026" --format png
+./run.sh hide --cover cover.png --output hidden.png --message "The tutorial is moved to Friday." --password "BlueHarbour-Test-2026" --format png
 ./run.sh reveal --image hidden.png --password "BlueHarbour-Test-2026"
 ```
 
@@ -162,7 +162,7 @@ py -m stegovault reveal --image hidden.png --password "BlueHarbour-Test-2026"
 
 ## Final validation
 
-Use the sample picture, or `samples\harbour-photo.jpg`. Use this message and these passwords for every case:
+Use any picture of your own. In the window, the sample button creates `samples\harbour.png` when you need one. Use this message and these passwords for every case:
 
 - Message: `The tutorial is moved to Friday.`
 - Right password: `BlueHarbour-Test-2026`
