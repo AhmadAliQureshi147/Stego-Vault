@@ -126,6 +126,7 @@ class StegoVaultApp(ctk.CTk):
         self.mode = "Hide"
         self.busy = False
         self._job_id = 0
+        self._clear_after = None
         self._photo: ctk.CTkImage | None = None
         self._draft = ""
 
@@ -272,7 +273,7 @@ class StegoVaultApp(ctk.CTk):
             text_color=TEXT, font=ctk.CTkFont(family=FONT, size=14), wrap="word",
         )
         self.message.grid(row=2, column=0, sticky="ew", padx=18, pady=(6, 12))
-        self.message.bind("<KeyRelease>", lambda _event: self._update_capacity())
+        self.message.bind("<KeyRelease>", self._on_secret_typed)
 
         ctk.CTkLabel(
             card, text="Password", text_color=TEXT, anchor="w",
@@ -289,16 +290,21 @@ class StegoVaultApp(ctk.CTk):
         )
         self.password.grid(row=0, column=0, sticky="ew")
         self.password.bind("<Return>", lambda _event: self._run())
+        self.password.bind("<KeyRelease>", lambda _event: self._cancel_clear())
         self.eye = ctk.CTkButton(
             password_row, text="Show", width=72, height=40, corner_radius=10,
             fg_color=CARD, hover_color=LINE, border_width=1, border_color=LINE, text_color=TEXT,
             command=self._toggle_password,
         )
         self.eye.grid(row=0, column=1, padx=(8, 0))
-        ctk.CTkLabel(
-            card, text="The password becomes the AES-256 key. The message is encrypted with that key. The password is not stored.",
-            text_color=MUTED, anchor="w", font=ctk.CTkFont(family=FONT, size=12),
-        ).grid(row=5, column=0, sticky="ew", padx=18, pady=(0, 10))
+        self.password_note = ctk.CTkLabel(
+            card,
+            text="The password becomes the AES-256 key. The message is encrypted with that key. The password is not stored.",
+            text_color=MUTED, anchor="w", justify="left", wraplength=420, height=52,
+            font=ctk.CTkFont(family=FONT, size=12),
+        )
+        self.password_note.grid(row=5, column=0, sticky="ew", padx=18, pady=(0, 10))
+        card.bind("<Configure>", self._fit_password_note, add="+")
 
         self.format_label = ctk.CTkLabel(
             card, text="Save the new picture as", text_color=TEXT, anchor="w",
@@ -364,8 +370,8 @@ class StegoVaultApp(ctk.CTk):
     def _build_status(self) -> None:
         self.status = ctk.CTkLabel(
             self, text="Ready. Choose a picture, type a message and a password, then hide it.",
-            fg_color=PANEL, text_color=TEXT, anchor="w", corner_radius=14, height=48,
-            font=ctk.CTkFont(family=FONT, size=13),
+            fg_color=PANEL, text_color=TEXT, anchor="w", justify="left", corner_radius=14, height=56,
+            wraplength=980, font=ctk.CTkFont(family=FONT, size=13),
         )
         self.status.grid(row=2, column=0, sticky="ew", padx=22, pady=(0, 16))
 
@@ -392,6 +398,7 @@ class StegoVaultApp(ctk.CTk):
         if value == self.mode or self.busy:
             self.mode_switch.set(self.mode)
             return
+        self._cancel_clear()
         if value == "Reveal":
             self._draft = self.message.get("1.0", "end-1c")
             self.message.delete("1.0", "end")
@@ -543,6 +550,7 @@ class StegoVaultApp(ctk.CTk):
             self._start_reveal()
 
     def _start_hide(self) -> None:
+        self._cancel_clear()
         if self.cover_path is None:
             self._set_status("Choose a picture first.", DANGER_DIM, DANGER)
             return
@@ -556,7 +564,11 @@ class StegoVaultApp(ctk.CTk):
             return
         image_format = self.format_value.lower()
         suffix = {"png": ".png", "webp": ".webp", "jpg": ".jpg"}[image_format]
-        suggested = self.cover_path.with_name(f"{self.cover_path.stem}-stegovault{suffix}")
+        stem = self.cover_path.stem
+        marker = "-encrypted-with-stegovault"
+        if stem.endswith(marker):
+            stem = stem[: -len(marker)]
+        suggested = self.cover_path.with_name(f"{stem}{marker}{suffix}")
         selected = filedialog.asksaveasfilename(
             title="Save the new picture",
             initialdir=str(_writable_folder(suggested.parent)),
@@ -621,11 +633,12 @@ class StegoVaultApp(ctk.CTk):
                 f"Original and protected  ·  largest colour change {report.max_channel_change}",
             )
         self._set_status(
-            f"Hidden in {report.output_path.name}. The original file was not changed.",
+            f"Encrypted with StegoVault and saved in {report.output_path}",
             OK_DIM,
             ACCENT,
         )
         self._set_busy(False)
+        self._schedule_clear()
 
     def _start_reveal(self) -> None:
         if self.cover_path is None:
@@ -635,6 +648,7 @@ class StegoVaultApp(ctk.CTk):
         if password == "":
             self._set_status("A password is required.", DANGER_DIM, DANGER)
             return
+        self._cancel_clear()
         job = self._begin_job()
         self._set_busy(
             True,
@@ -658,7 +672,7 @@ class StegoVaultApp(ctk.CTk):
             return
         self.message.delete("1.0", "end")
         self.message.insert("1.0", message)
-        self._set_status("The message was revealed. It is shown above.", OK_DIM, ACCENT)
+        self._set_status("The message was revealed. It stays on screen.", OK_DIM, ACCENT)
         self._set_busy(False)
 
     def _finish_error(self, text: str, job: int) -> None:
@@ -692,6 +706,36 @@ class StegoVaultApp(ctk.CTk):
             self._update_capacity()
         if text:
             self._set_status(text, "#14283a", "#8ec8ff")
+
+    def _on_secret_typed(self, _event=None) -> None:
+        self._cancel_clear()
+        self._update_capacity()
+
+    def _fit_password_note(self, _event=None) -> None:
+        width = self.password_note.winfo_width()
+        if width > 40:
+            self.password_note.configure(wraplength=width - 4)
+
+    def _schedule_clear(self) -> None:
+        self._cancel_clear()
+        self._clear_after = self.after(10000, self._clear_secrets)
+
+    def _cancel_clear(self) -> None:
+        if self._clear_after is not None:
+            self.after_cancel(self._clear_after)
+            self._clear_after = None
+
+    def _clear_secrets(self) -> None:
+        self._clear_after = None
+        if not self.winfo_exists() or self.busy:
+            return
+        self._draft = ""
+        self.message.delete("1.0", "end")
+        self.password.configure(show="•")
+        self.eye.configure(text="Show")
+        self.password.delete(0, "end")
+        if self.mode == "Hide":
+            self._update_capacity()
 
     def _set_status(self, text: str, background: str, colour: str) -> None:
         self.status.configure(text="  " + text, fg_color=background, text_color=colour)
