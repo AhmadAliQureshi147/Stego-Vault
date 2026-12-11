@@ -7,6 +7,7 @@ import os
 import shutil
 import subprocess
 import threading
+import tkinter as tk
 import tkinter.font as tkfont
 from pathlib import Path
 from tkinter import filedialog
@@ -56,7 +57,7 @@ _prepare_widget_fonts()
 
 import customtkinter as ctk
 from customtkinter.windows.widgets.core_rendering.draw_engine import DrawEngine
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFont, ImageTk
 
 if DrawEngine.preferred_drawing_method == "circle_shapes":
     DrawEngine.preferred_drawing_method = "polygon_shapes"
@@ -112,7 +113,7 @@ class StegoVaultApp(ctk.CTk):
         ctk.set_appearance_mode("dark")
         self.title("StegoVault")
         self.configure(fg_color=BG)
-        self.minsize(1040, 700)
+        self.minsize(880, 520)
         self._center(1180, 760)
         self._choose_font()
         self._mark = _open_logo("logo-mark.png")
@@ -220,18 +221,10 @@ class StegoVaultApp(ctk.CTk):
         self.stage.bind("<Configure>", self._on_stage_configure)
         self.stage.bind("<Button-1>", lambda _event: self._browse())
 
-        self._empty_logo = ctk.CTkImage(light_image=self._full_logo, dark_image=self._full_logo, size=(240, 210))
-        self.preview = ctk.CTkLabel(
-            self.stage,
-            image=self._empty_logo,
-            text="Drop a picture here\nor click to browse",
-            compound="top",
-            text_color=MUTED,
-            font=ctk.CTkFont(family=FONT, size=16),
-            fg_color="transparent",
-        )
-        # place() keeps the picture out of the layout, so its pixel size cannot move the window.
-        self.preview.place(relx=0.5, rely=0.5, anchor="center")
+        # A plain label shows the picture at the exact pixel size of this box.
+        # CustomTkinter would scale it again and crop a large file.
+        self.preview = tk.Label(self.stage, bd=0, highlightthickness=0, bg=CARD, cursor="hand2")
+        self.preview.place(relx=0, rely=0, relwidth=1, relheight=1)
         self.preview.bind("<Button-1>", lambda _event: self._browse())
 
         self.meta = ctk.CTkLabel(
@@ -265,9 +258,11 @@ class StegoVaultApp(ctk.CTk):
         self.folder_button.pack(side="right")
 
     def _build_controls(self, parent) -> None:
-        card = ctk.CTkFrame(parent, fg_color=PANEL, corner_radius=18, border_width=1, border_color=LINE)
+        card = ctk.CTkScrollableFrame(
+            parent, fg_color=PANEL, corner_radius=18, border_width=1, border_color=LINE,
+            scrollbar_button_color=LINE, scrollbar_button_hover_color=MUTED,
+        )
         card.grid(row=0, column=1, sticky="nsew")
-        card.grid_propagate(False)
         card.grid_columnconfigure(0, weight=1)
 
         self.mode_switch = ctk.CTkSegmentedButton(
@@ -512,6 +507,8 @@ class StegoVaultApp(ctk.CTk):
         self.cover_image = preview
         self.cover_size = size
         self.output_path = None
+        if self.mode == "Hide":
+            self._set_format(_format_of(path))
         self.folder_button.configure(state="disabled")
         self._caption = f"{path.name}   ·   {size[0]} × {size[1]}"
         self._pair_images = None
@@ -539,15 +536,7 @@ class StegoVaultApp(ctk.CTk):
         height = self.stage.winfo_height()
         if width < 40 or height < 40:
             return None
-        try:
-            scaling = float(self.preview._get_widget_scaling())
-        except Exception:
-            scaling = 1.0
-        if scaling <= 0:
-            scaling = 1.0
-        box_w = max(1, int((width - 24) / scaling))
-        box_h = max(1, int((height - 24) / scaling))
-        return box_w, box_h
+        return max(1, width), max(1, height)
 
     def _paint_preview(self) -> None:
         box = self._preview_box()
@@ -562,17 +551,19 @@ class StegoVaultApp(ctk.CTk):
             picture = _letterbox(image, box[0], box[1])
             caption = getattr(self, "_caption", "")
         else:
-            return
+            picture = _empty_stage(self._full_logo, box[0], box[1])
+            caption = self.meta.cget("text")
         token = (id(image), id(pair) if pair is not None else None, box, caption)
         if token == self._preview_token:
             return
         self._preview_token = token
-        self._photo = ctk.CTkImage(light_image=picture, dark_image=picture, size=picture.size)
-        self.preview.configure(image=self._photo, text="", compound="none")
-        self.meta.configure(text=caption)
+        self._photo = ImageTk.PhotoImage(picture)
+        self.preview.configure(image=self._photo)
+        if image is not None or pair is not None:
+            self.meta.configure(text=caption)
 
     def _show_pair(self, original: Image.Image, protected: Image.Image, caption: str) -> None:
-        self._pair_images = (original.convert("RGB"), protected.convert("RGB"))
+        self._pair_images = (original, protected)
         self._caption = caption
         self._preview_token = None
         self._paint_preview()
@@ -888,30 +879,56 @@ def _writable_folder(folder: Path) -> Path:
     return Path.home()
 
 
+def _format_of(path: Path) -> str:
+    """Match the format buttons to the file the user opened."""
+    suffix = path.suffix.lower()
+    if suffix in {".jpg", ".jpeg"}:
+        return "JPG"
+    if suffix == ".webp":
+        return "WEBP"
+    return "PNG"
+
+
 def _preview_picture(path: Path) -> tuple[Image.Image, tuple[int, int]]:
-    """Open a picture away from the window and keep only a small preview."""
+    """Open a picture away from the window. Colours and transparency stay as they are."""
     with Image.open(path) as source:
         width, height = source.size
         if width < 1 or height < 1:
             raise ValueError("The picture has no pixels.")
-        source.draft("RGB", (1600, 1600))
-        image = source.convert("RGB")
-        image.thumbnail((1600, 1600), Image.Resampling.BILINEAR)
+        image = source.convert("RGBA")
+        if max(width, height) > 1600:
+            image.thumbnail((1600, 1600), Image.Resampling.LANCZOS)
     return image, (width, height)
 
 
 def _fit(image: Image.Image, max_width: int, max_height: int) -> Image.Image:
+    """Shrink only when the picture is larger than the box. Never stretch it."""
     copy = image.copy()
-    copy.thumbnail((max(1, max_width), max(1, max_height)), Image.Resampling.BILINEAR)
+    if copy.width > max_width or copy.height > max_height:
+        copy.thumbnail((max(1, max_width), max(1, max_height)), Image.Resampling.LANCZOS)
     return copy
 
 
 def _letterbox(image: Image.Image, width: int, height: int) -> Image.Image:
-    """Place the picture in a box of one fixed size so the window does not move."""
-    fitted = _fit(image.convert("RGB"), width, height)
-    canvas = Image.new("RGB", (width, height), (26, 39, 64))
-    canvas.paste(fitted, ((width - fitted.width) // 2, (height - fitted.height) // 2))
-    return canvas
+    """Centre the picture in one fixed box. Opaque pixels are not recoloured."""
+    fitted = _fit(image.convert("RGBA"), width, height)
+    canvas = Image.new("RGBA", (width, height), (26, 39, 64, 255))
+    canvas.paste(fitted, ((width - fitted.width) // 2, (height - fitted.height) // 2), fitted)
+    return canvas.convert("RGB")
+
+
+def _empty_stage(logo: Image.Image, width: int, height: int) -> Image.Image:
+    canvas = _letterbox(logo, width, max(1, height - 36))
+    plate = Image.new("RGB", (width, height), (26, 39, 64))
+    plate.paste(canvas, (0, 0))
+    draw = ImageDraw.Draw(plate)
+    text = "Drop a picture here, or click to browse"
+    try:
+        font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 15)
+    except OSError:
+        font = ImageFont.load_default()
+    draw.text(((width - font.getlength(text)) / 2, height - 28), text, fill=(147, 164, 189), font=font)
+    return plate
 
 
 def _pair(original: Image.Image, protected: Image.Image, max_width: int, max_height: int) -> Image.Image:
@@ -919,11 +936,12 @@ def _pair(original: Image.Image, protected: Image.Image, max_width: int, max_hei
     label_h = 28
     slot_w = max(1, (max_width - gap) // 2)
     slot_h = max(1, max_height - label_h)
-    left = _fit(original, slot_w, slot_h)
-    right = _fit(protected, slot_w, slot_h)
-    canvas = Image.new("RGB", (max_width, max_height), (26, 39, 64))
-    canvas.paste(left, ((slot_w - left.width) // 2, label_h + (slot_h - left.height) // 2))
-    canvas.paste(right, (slot_w + gap + (slot_w - right.width) // 2, label_h + (slot_h - right.height) // 2))
+    left = _fit(original.convert("RGBA"), slot_w, slot_h)
+    right = _fit(protected.convert("RGBA"), slot_w, slot_h)
+    canvas = Image.new("RGBA", (max_width, max_height), (26, 39, 64, 255))
+    canvas.paste(left, ((slot_w - left.width) // 2, label_h + (slot_h - left.height) // 2), left)
+    canvas.paste(right, (slot_w + gap + (slot_w - right.width) // 2, label_h + (slot_h - right.height) // 2), right)
+    canvas = canvas.convert("RGB")
     draw = ImageDraw.Draw(canvas)
     draw.text((12, 6), "Original", fill=(147, 164, 189))
     draw.text((slot_w + gap + 12, 6), "Protected", fill=(62, 224, 176))

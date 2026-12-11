@@ -422,7 +422,7 @@ def hide(cover_path, output_path, message, password, image_format="png"):
         raise HideError("The picture is too small for this message. ...")
     payload = seal(message, password)
     if alpha is not None and image_format != "png":
-        rgb = _flatten_on_white(rgb, alpha)
+        alpha = None
     if image_format in ("jpg", "jpeg"):
         change = embed_jpeg(rgb, payload, output)
     else:
@@ -441,7 +441,7 @@ Example: `hide("holiday.png", "holiday-encrypted-with-stegovault.png", "hi", "ca
 - Room check happens before `seal`. Why before the slow stir? A too-small picture should fail at once, not after a pause.
 - `needed_bytes` counts the header and the seal, not only `hi`. Why? Those bytes are hidden too. Forgetting them would hide a package that does not fit.
 - `seal` — the only place the password becomes a key.
-- `_flatten_on_white` for see-through WEBP and JPG. Why? A lossless WEBP save rewrites colours when a picture is see-through, which would erase the faint marks. White behind the picture makes the colours stable. PNG can keep the see-through layer because its save does not do that.
+- Clear pixels are dropped for WEBP and JPG, but they are not painted white. Why? White made a see-through logo look like a different picture. The colour numbers already in the file stay. PNG keeps the see-through layer. WEBP would throw away the colour under a clear pixel, and the hidden message with it, so those pixels become solid using the colours they already had.
 - JPG calls `embed_jpeg`. PNG and WEBP call `embed`. Why the branch? The faint marks do not survive JPG, and the block pattern is the wrong tool for a tamper-evident PNG.
 - `HideReport` — the window needs the new path and the colour change. It does not need the password back. The password is not in the report.
 

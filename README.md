@@ -54,16 +54,11 @@ The thin bar under the message only answers “how much of this poster will the 
 
 ## Run it
 
-Unzip the folder. Do not start it from inside the zip window. The first run needs the internet.
+Unzip the folder. Do not start it from inside the zip window.
 
-Double-click `run.bat`. If Python 3.11 or newer is missing, the file installs Python 3.12, then the libraries, then opens the window.
+Double-click `run.bat`. The first run needs the internet. If Python is missing, the file installs it, then opens the window.
 
-```bat
-run.bat hide --cover cover.png --output hidden.png --message "The tutorial is moved to Friday." --password "BlueHarbour-Test-2026" --format png
-run.bat reveal --image hidden.png --password "BlueHarbour-Test-2026"
-```
-
-`--format` may be `png`, `webp`, or `jpg`.
+After the window opens, everything else is done there. Choose the picture, type the message and the password, then press Hide or Reveal.
 
 ## Files
 

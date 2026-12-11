@@ -85,9 +85,9 @@ def hide(cover_path: str | Path, output_path: str | Path, message: str, password
     payload = seal(message, password)
     output.parent.mkdir(parents=True, exist_ok=True)
     if alpha is not None and image_format != "png":
-        # WEBP rewrites colours when a file has transparency, and JPG has no
-        # transparency. Lay the picture on white first, then hide in those colours.
-        rgb = _flatten_on_white(rgb, alpha)
+        # JPG cannot store transparency. WEBP would throw away the colour under a
+        # clear pixel and, with it, the hidden message. Keep the colour numbers
+        # already in the file instead of painting those pixels white.
         alpha = None
     if lossy:
         # Pixel bits would be wiped by JPEG compression. Hide in the coefficients instead.
@@ -146,12 +146,6 @@ def make_sample_picture(path: str | Path, width: int = 960, height: int = 640) -
             )
     image.save(destination, format="PNG")
     return destination
-
-
-def _flatten_on_white(rgb: Image.Image, alpha: Image.Image) -> Image.Image:
-    flat = Image.new("RGB", rgb.size, (255, 255, 255))
-    flat.paste(rgb, mask=alpha)
-    return flat
 
 
 def _open_rgb(path: Path) -> tuple[Image.Image, Image.Image | None]:
