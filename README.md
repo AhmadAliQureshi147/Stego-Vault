@@ -1,5 +1,7 @@
 # StegoVault
 
+The same explanation, with the logo and the diagrams, is in `StegoVault-explanation.docx`.
+
 StegoVault hides one private message inside a normal picture. You type the message and a password. The program locks the message, then tucks that locked message into the picture. The new picture still looks like the original. The password is not stored in the file, in the picture, or in the program. Someone who has the picture but not the password cannot read the message.
 
 Encryption scrambles the sentence. Steganography hides the fact that a sentence is there. StegoVault does both.
