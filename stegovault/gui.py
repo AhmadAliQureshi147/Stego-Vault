@@ -122,6 +122,7 @@ class StegoVaultApp(ctk.CTk):
 
         self.cover_path: Path | None = None
         self.cover_image: Image.Image | None = None
+        self.cover_size: tuple[int, int] | None = None
         self.output_path: Path | None = None
         self.mode = "Hide"
         self.busy = False
@@ -129,6 +130,12 @@ class StegoVaultApp(ctk.CTk):
         self._clear_after = None
         self._photo: ctk.CTkImage | None = None
         self._draft = ""
+        self._load_id = 0
+        self._stage_size = (0, 0)
+        self._status_wrap = 0
+        self._preview_token = None
+        self._pair_images = None
+        self._caption = ""
 
         self._build()
         self._enable_drop()
@@ -182,8 +189,9 @@ class StegoVaultApp(ctk.CTk):
 
         body = ctk.CTkFrame(self, fg_color=BG, corner_radius=0)
         body.grid(row=1, column=0, sticky="nsew", padx=22, pady=(0, 8))
-        body.grid_columnconfigure(0, weight=6)
-        body.grid_columnconfigure(1, weight=5)
+        # The same ratio for every picture. A wide or tall file cannot push either side.
+        body.grid_columnconfigure(0, weight=6, uniform="split")
+        body.grid_columnconfigure(1, weight=5, uniform="split")
         body.grid_rowconfigure(0, weight=1)
 
         self._build_preview(body)
@@ -193,8 +201,10 @@ class StegoVaultApp(ctk.CTk):
     def _build_preview(self, parent) -> None:
         card = ctk.CTkFrame(parent, fg_color=PANEL, corner_radius=18, border_width=1, border_color=LINE)
         card.grid(row=0, column=0, sticky="nsew", padx=(0, 10))
+        card.grid_propagate(False)
         card.grid_rowconfigure(1, weight=1)
         card.grid_columnconfigure(0, weight=1)
+        card.grid_rowconfigure(2, minsize=36)
 
         ctk.CTkLabel(
             card, text="Picture", text_color=TEXT,
@@ -205,6 +215,9 @@ class StegoVaultApp(ctk.CTk):
         self.stage.grid(row=1, column=0, sticky="nsew", padx=16, pady=(0, 8))
         self.stage.grid_rowconfigure(0, weight=1)
         self.stage.grid_columnconfigure(0, weight=1)
+        # The picture must not change the size of this box, or a large file moves the window.
+        self.stage.grid_propagate(False)
+        self.stage.bind("<Configure>", self._on_stage_configure)
         self.stage.bind("<Button-1>", lambda _event: self._browse())
 
         self._empty_logo = ctk.CTkImage(light_image=self._full_logo, dark_image=self._full_logo, size=(240, 210))
@@ -217,14 +230,17 @@ class StegoVaultApp(ctk.CTk):
             font=ctk.CTkFont(family=FONT, size=16),
             fg_color="transparent",
         )
-        self.preview.grid(row=0, column=0, sticky="nsew", padx=12, pady=12)
+        # place() keeps the picture out of the layout, so its pixel size cannot move the window.
+        self.preview.place(relx=0.5, rely=0.5, anchor="center")
         self.preview.bind("<Button-1>", lambda _event: self._browse())
 
         self.meta = ctk.CTkLabel(
             card, text="PNG, WEBP, and JPG can all carry the message.",
             text_color=MUTED, font=ctk.CTkFont(family=FONT, size=12), anchor="w",
+            justify="left", wraplength=420, height=36,
         )
         self.meta.grid(row=2, column=0, sticky="ew", padx=20, pady=(0, 8))
+        card.bind("<Configure>", self._fit_meta, add="+")
 
         actions = ctk.CTkFrame(card, fg_color="transparent")
         actions.grid(row=3, column=0, sticky="ew", padx=16, pady=(0, 16))
@@ -251,6 +267,7 @@ class StegoVaultApp(ctk.CTk):
     def _build_controls(self, parent) -> None:
         card = ctk.CTkFrame(parent, fg_color=PANEL, corner_radius=18, border_width=1, border_color=LINE)
         card.grid(row=0, column=1, sticky="nsew")
+        card.grid_propagate(False)
         card.grid_columnconfigure(0, weight=1)
 
         self.mode_switch = ctk.CTkSegmentedButton(
@@ -304,7 +321,7 @@ class StegoVaultApp(ctk.CTk):
             font=ctk.CTkFont(family=FONT, size=12),
         )
         self.password_note.grid(row=5, column=0, sticky="ew", padx=18, pady=(0, 10))
-        card.bind("<Configure>", self._fit_password_note, add="+")
+        card.bind("<Configure>", self._fit_controls, add="+")
 
         self.format_label = ctk.CTkLabel(
             card, text="Save the new picture as", text_color=TEXT, anchor="w",
@@ -326,16 +343,15 @@ class StegoVaultApp(ctk.CTk):
             button.grid(row=0, column=column, sticky="ew", padx=3, pady=3)
             self.format_buttons[name] = button
         self.jpg_note = ctk.CTkLabel(
-            card, text="JPG keeps the message, including if the file is saved again.",
+            card, text="", height=20,
             text_color=MUTED, anchor="w", font=ctk.CTkFont(family=FONT, size=12),
         )
         self.jpg_note.grid(row=8, column=0, sticky="ew", padx=18, pady=(0, 8))
-        self.jpg_note.grid_remove()
         self._set_format("PNG")
 
         self.capacity_label = ctk.CTkLabel(
             card, text="Choose a picture to see how much the message needs.",
-            text_color=MUTED, anchor="w", justify="left", wraplength=460,
+            text_color=MUTED, anchor="w", justify="left", wraplength=460, height=40,
             font=ctk.CTkFont(family=FONT, size=12),
         )
         self.capacity_label.grid(row=9, column=0, sticky="ew", padx=18, pady=(4, 4))
@@ -370,10 +386,11 @@ class StegoVaultApp(ctk.CTk):
     def _build_status(self) -> None:
         self.status = ctk.CTkLabel(
             self, text="Ready. Choose a picture, type a message and a password, then hide it.",
-            fg_color=PANEL, text_color=TEXT, anchor="w", justify="left", corner_radius=14, height=56,
+            fg_color=PANEL, text_color=TEXT, anchor="w", justify="left", corner_radius=14, height=72,
             wraplength=980, font=ctk.CTkFont(family=FONT, size=13),
         )
         self.status.grid(row=2, column=0, sticky="ew", padx=22, pady=(0, 16))
+        self.bind("<Configure>", self._fit_status, add="+")
 
     def _enable_drop(self) -> None:
         try:
@@ -410,7 +427,7 @@ class StegoVaultApp(ctk.CTk):
         if revealing:
             self.format_label.grid_remove()
             self.format_row.grid_remove()
-            self.jpg_note.grid_remove()
+            self.jpg_note.configure(text="")
             self.capacity_label.grid_remove()
             self.capacity.grid_remove()
             self.action.configure(text="Reveal message")
@@ -438,9 +455,9 @@ class StegoVaultApp(ctk.CTk):
 
     def _on_format(self, value: str) -> None:
         if value == "JPG":
-            self.jpg_note.grid()
+            self.jpg_note.configure(text="JPG keeps the message, including if the file is saved again.")
         else:
-            self.jpg_note.grid_remove()
+            self.jpg_note.configure(text="")
 
     def _toggle_password(self) -> None:
         if self.password.cget("show") == "":
@@ -467,34 +484,98 @@ class StegoVaultApp(ctk.CTk):
         self._load_cover(destination)
 
     def _load_cover(self, path: Path) -> None:
-        try:
-            with Image.open(path) as source:
-                source.load()
-                image = source.convert("RGBA") if "A" in source.getbands() else source.convert("RGB")
-                image.load()
-        except Exception:
-            self._set_status("That file could not be opened as a picture.", DANGER_DIM, DANGER)
+        if self.busy:
+            return
+        self._load_id += 1
+        load_id = self._load_id
+        self._set_status(f"Opening {path.name}…", PANEL, TEXT)
+
+        def work() -> None:
+            try:
+                preview, size = _preview_picture(path)
+            except Exception:
+                self.after(0, lambda: self._cover_failed(load_id))
+                return
+            self.after(0, lambda: self._apply_cover(load_id, path, preview, size))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _cover_failed(self, load_id: int) -> None:
+        if load_id != self._load_id or not self.winfo_exists():
+            return
+        self._set_status("That file could not be opened as a picture.", DANGER_DIM, DANGER)
+
+    def _apply_cover(self, load_id: int, path: Path, preview: Image.Image, size: tuple[int, int]) -> None:
+        if load_id != self._load_id or not self.winfo_exists():
             return
         self.cover_path = path
-        self.cover_image = image
+        self.cover_image = preview
+        self.cover_size = size
         self.output_path = None
         self.folder_button.configure(state="disabled")
-        self._show_image(image.convert("RGB"), f"{path.name}   ·   {image.width} × {image.height}")
+        self._caption = f"{path.name}   ·   {size[0]} × {size[1]}"
+        self._pair_images = None
+        self._paint_preview()
+        self.after_idle(self._paint_preview)
         self._update_capacity()
         if self.mode == "Hide":
             self._set_status(f"Loaded {path.name}. The original file will not be changed.", PANEL, TEXT)
 
-    def _show_image(self, image: Image.Image, caption: str) -> None:
-        fitted = _fit(image, 560, 430)
-        self._photo = ctk.CTkImage(light_image=fitted, dark_image=fitted, size=fitted.size)
+    def _on_stage_configure(self, event) -> None:
+        if event.widget is not self.stage:
+            return
+        size = (event.width, event.height)
+        if size[0] < 40 or size[1] < 40:
+            return
+        # Ignore a one-pixel twitch. Only a real resize gets a new picture.
+        if self._stage_size != (0, 0):
+            if abs(size[0] - self._stage_size[0]) < 12 and abs(size[1] - self._stage_size[1]) < 12:
+                return
+        self._stage_size = size
+        self._paint_preview()
+
+    def _preview_box(self) -> tuple[int, int] | None:
+        width = self.stage.winfo_width()
+        height = self.stage.winfo_height()
+        if width < 40 or height < 40:
+            return None
+        try:
+            scaling = float(self.preview._get_widget_scaling())
+        except Exception:
+            scaling = 1.0
+        if scaling <= 0:
+            scaling = 1.0
+        box_w = max(1, int((width - 24) / scaling))
+        box_h = max(1, int((height - 24) / scaling))
+        return box_w, box_h
+
+    def _paint_preview(self) -> None:
+        box = self._preview_box()
+        if box is None:
+            return
+        pair = getattr(self, "_pair_images", None)
+        image = self.cover_image
+        if pair is not None:
+            picture = _pair(pair[0], pair[1], box[0], box[1])
+            caption = self._caption
+        elif image is not None:
+            picture = _letterbox(image, box[0], box[1])
+            caption = getattr(self, "_caption", "")
+        else:
+            return
+        token = (id(image), id(pair) if pair is not None else None, box, caption)
+        if token == self._preview_token:
+            return
+        self._preview_token = token
+        self._photo = ctk.CTkImage(light_image=picture, dark_image=picture, size=picture.size)
         self.preview.configure(image=self._photo, text="", compound="none")
         self.meta.configure(text=caption)
 
     def _show_pair(self, original: Image.Image, protected: Image.Image, caption: str) -> None:
-        pair = _pair(original.convert("RGB"), protected.convert("RGB"), 560, 430)
-        self._photo = ctk.CTkImage(light_image=pair, dark_image=pair, size=pair.size)
-        self.preview.configure(image=self._photo, text="", compound="none")
-        self.meta.configure(text=caption)
+        self._pair_images = (original.convert("RGB"), protected.convert("RGB"))
+        self._caption = caption
+        self._preview_token = None
+        self._paint_preview()
 
     def _update_capacity(self) -> None:
         if self.mode != "Hide":
@@ -502,15 +583,16 @@ class StegoVaultApp(ctk.CTk):
         self.capacity.stop()
         self.capacity._mode = "determinate"
         self.capacity._indeterminate_value = 0
-        if self.cover_image is None:
+        if self.cover_image is None or self.cover_size is None:
             self.capacity.set(0)
             self.capacity.configure(progress_color=ACCENT)
             self.capacity_label.configure(text="Choose a picture to see how much the message needs.", text_color=MUTED)
             return
+        width, height = self.cover_size
         if self.format_value == "JPG":
-            available = jpeg_capacity_bits(self.cover_image.width, self.cover_image.height)
+            available = jpeg_capacity_bits(width, height)
         else:
-            available = capacity_bits(self.cover_image.width, self.cover_image.height)
+            available = capacity_bits(width, height)
         message = self.message.get("1.0", "end-1c").strip()
         if message == "":
             self.capacity.set(0)
@@ -620,18 +702,6 @@ class StegoVaultApp(ctk.CTk):
             return
         self.output_path = report.output_path
         self.folder_button.configure(state="normal")
-        try:
-            with Image.open(report.output_path) as saved:
-                saved.load()
-                protected = saved.convert("RGB")
-        except Exception:
-            protected = None
-        if self.cover_image is not None and protected is not None:
-            self._show_pair(
-                self.cover_image,
-                protected,
-                f"Original and protected  ·  largest colour change {report.max_channel_change}",
-            )
         self._set_status(
             f"Encrypted with StegoVault and saved in {report.output_path}",
             OK_DIM,
@@ -639,6 +709,26 @@ class StegoVaultApp(ctk.CTk):
         )
         self._set_busy(False)
         self._schedule_clear()
+        original = self.cover_image
+        if original is None:
+            return
+        caption = f"Original and protected  ·  largest colour change {report.max_channel_change}"
+
+        def work() -> None:
+            try:
+                protected, _size = _preview_picture(report.output_path)
+            except Exception:
+                protected = None
+            self.after(0, lambda: self._show_saved_pair(job, original, protected, caption))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _show_saved_pair(self, job: int, original, protected, caption: str) -> None:
+        if job != self._job_id or not self.winfo_exists() or protected is None:
+            return
+        if self.cover_image is not original:
+            return
+        self._show_pair(original, protected, caption)
 
     def _start_reveal(self) -> None:
         if self.cover_path is None:
@@ -711,10 +801,37 @@ class StegoVaultApp(ctk.CTk):
         self._cancel_clear()
         self._update_capacity()
 
-    def _fit_password_note(self, _event=None) -> None:
-        width = self.password_note.winfo_width()
-        if width > 40:
-            self.password_note.configure(wraplength=width - 4)
+    def _fit_controls(self, _event=None) -> None:
+        self._fit_wrap(self.password_note, self.password_note.master, 36)
+        self._fit_wrap(self.capacity_label, self.capacity_label.master, 36)
+
+    def _fit_meta(self, _event=None) -> None:
+        self._fit_wrap(self.meta, self.meta.master, 40)
+
+    def _fit_status(self, event=None) -> None:
+        if event is not None and event.widget is not self:
+            return
+        width = self.status.winfo_width()
+        if width < 80:
+            return
+        target = max(200, width - 28)
+        if abs(target - self._status_wrap) < 12:
+            return
+        self._status_wrap = target
+        self.status.configure(wraplength=target, height=72)
+
+    def _fit_wrap(self, label, widget, margin: int) -> None:
+        width = widget.winfo_width()
+        if width < 80:
+            return
+        target = max(120, width - margin)
+        try:
+            current = int(label.cget("wraplength"))
+        except (TypeError, ValueError):
+            current = 0
+        if abs(current - target) < 12:
+            return
+        label.configure(wraplength=target)
 
     def _schedule_clear(self) -> None:
         self._cancel_clear()
@@ -771,21 +888,42 @@ def _writable_folder(folder: Path) -> Path:
     return Path.home()
 
 
+def _preview_picture(path: Path) -> tuple[Image.Image, tuple[int, int]]:
+    """Open a picture away from the window and keep only a small preview."""
+    with Image.open(path) as source:
+        width, height = source.size
+        if width < 1 or height < 1:
+            raise ValueError("The picture has no pixels.")
+        source.draft("RGB", (1600, 1600))
+        image = source.convert("RGB")
+        image.thumbnail((1600, 1600), Image.Resampling.BILINEAR)
+    return image, (width, height)
+
+
 def _fit(image: Image.Image, max_width: int, max_height: int) -> Image.Image:
     copy = image.copy()
-    copy.thumbnail((max_width, max_height), Image.Resampling.LANCZOS)
+    copy.thumbnail((max(1, max_width), max(1, max_height)), Image.Resampling.BILINEAR)
     return copy
+
+
+def _letterbox(image: Image.Image, width: int, height: int) -> Image.Image:
+    """Place the picture in a box of one fixed size so the window does not move."""
+    fitted = _fit(image.convert("RGB"), width, height)
+    canvas = Image.new("RGB", (width, height), (26, 39, 64))
+    canvas.paste(fitted, ((width - fitted.width) // 2, (height - fitted.height) // 2))
+    return canvas
 
 
 def _pair(original: Image.Image, protected: Image.Image, max_width: int, max_height: int) -> Image.Image:
     gap = 18
-    slot_w = (max_width - gap) // 2
-    slot_h = max_height - 28
+    label_h = 28
+    slot_w = max(1, (max_width - gap) // 2)
+    slot_h = max(1, max_height - label_h)
     left = _fit(original, slot_w, slot_h)
     right = _fit(protected, slot_w, slot_h)
     canvas = Image.new("RGB", (max_width, max_height), (26, 39, 64))
-    canvas.paste(left, ((slot_w - left.width) // 2, 28 + (slot_h - left.height) // 2))
-    canvas.paste(right, (slot_w + gap + (slot_w - right.width) // 2, 28 + (slot_h - right.height) // 2))
+    canvas.paste(left, ((slot_w - left.width) // 2, label_h + (slot_h - left.height) // 2))
+    canvas.paste(right, (slot_w + gap + (slot_w - right.width) // 2, label_h + (slot_h - right.height) // 2))
     draw = ImageDraw.Draw(canvas)
     draw.text((12, 6), "Original", fill=(147, 164, 189))
     draw.text((slot_w + gap + 12, 6), "Protected", fill=(62, 224, 176))
